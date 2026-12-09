@@ -3,6 +3,8 @@ import { World } from "./sim/world";
 import { Enemy } from "./sim/enemies";
 import { drawCentered, drawText } from "./font";
 import { boxOf } from "./sim/collision";
+import { Assets, Sprites } from "./assets";
+import { muzzle } from "./sim/player";
 
 const C = {
   sky0: "#1b1f4b", sky1: "#5b3a7a", sky2: "#c4627a", far: "#2c2a52", mid: "#3b3a68",
@@ -14,7 +16,8 @@ const C = {
 };
 
 export class Renderer {
-  constructor(private ctx: CanvasRenderingContext2D) { ctx.imageSmoothingEnabled = false; }
+  private spr: Sprites;
+  constructor(private ctx: CanvasRenderingContext2D, readonly assets: Assets) { ctx.imageSmoothingEnabled = false; this.spr = new Sprites(ctx, assets); }
 
   private bg(w: World): void {
     const g = this.ctx;
@@ -40,14 +43,13 @@ export class Renderer {
     this.tiles(w, cam);
     this.bossWall(w);
     for (const e of w.enemies) this.enemy(e, w);
-    for (const it of w.items) { g.fillStyle = C.spread; g.fillRect(Math.round(it.x - 5), Math.round(it.y - 10), 10, 10); drawText(g, "S", Math.round(it.x - 1), Math.round(it.y - 8), "#000"); }
+    for (const it of w.items) this.spr.draw("pod0", 12, 9, it.x, it.y - 5);
     this.player(w);
-    for (const b of w.bullets) { g.fillStyle = w.player.weapon === "spread" ? C.spread : C.bullet; g.fillRect(Math.round(b.x - 2), Math.round(b.y - 2), 4, 4); }
-    for (const b of w.ebullets) { g.fillStyle = C.ebullet; g.fillRect(Math.round(b.x - 2), Math.round(b.y - 2), 4, 4); }
+    for (const b of w.bullets) this.spr.draw(w.player.weapon === "spread" ? "b_s" : "b_p", 4, 4, b.x, b.y);
+    for (const b of w.ebullets) this.spr.draw("b_e", 4, 4, b.x, b.y);
     for (const f of w.fx) {
-      const r = (f.big ? 14 : 8) * (1 - f.t / 22);
-      g.fillStyle = f.t % 4 < 2 ? "#fff3a0" : "#ff8030";
-      g.fillRect(Math.round(f.x - r), Math.round(f.y - r), Math.round(r * 2), Math.round(r * 2));
+      const k = Math.min(4, Math.floor((1 - f.t / f.t0) * 5));
+      this.spr.draw(`ex${k}`, 15, 15, f.x, f.y, false, false, f.big ? 1.6 : 1);
     }
     if (debug) this.debugWorld(w);
     g.restore();
@@ -87,66 +89,38 @@ export class Renderer {
   }
 
   private enemy(e: Enemy, w: World): void {
-    const g = this.ctx, x = Math.round(e.x), y = Math.round(e.y);
-    const flash = e.flash > 0;
-    if (e.type === "runner") {
-      g.fillStyle = flash ? "#fff" : C.runner; g.fillRect(x - 5, y - 24, 10, 16);
-      g.fillStyle = C.skin; g.fillRect(x - 3, y - 24, 6, 5);
-      g.fillStyle = C.runnerDark;
-      const step = Math.floor(e.anim / 6) % 2;
-      g.fillRect(x - 5 + step * 3, y - 8, 4, 8); g.fillRect(x + 1 - step * 3, y - 8, 4, 8);
-    } else if (e.type === "turret") {
-      g.fillStyle = flash ? "#fff" : C.turret; g.fillRect(x - 8, y - 14, 16, 14);
-      g.fillStyle = C.turretDark; g.fillRect(x - 8, y - 4, 16, 4);
-      const a = (e.aimStep * Math.PI * 2) / 12;
-      g.strokeStyle = flash ? "#fff" : "#222"; g.lineWidth = 3;
-      g.beginPath(); g.moveTo(x, y - 16); g.lineTo(x + Math.cos(a) * 10, y - 16 + Math.sin(a) * 10); g.stroke();
-      g.fillStyle = flash ? "#fff" : C.turret; g.fillRect(x - 5, y - 24, 10, 10);
-    } else if (e.type === "pillbox") {
-      g.fillStyle = flash ? "#fff" : C.pill; g.fillRect(x - 8, y - 16, 16, 16);
-      g.fillStyle = "#678"; g.fillRect(x - 8, y - 16, 16, 3); g.fillRect(x - 4, y - 10, 8, 3);
-      g.fillStyle = C.spread; g.fillRect(x - 3, y - 24, 6, 6);
-    } else if (e.type === "cannon") {
-      g.fillStyle = flash ? "#fff" : C.cannon; g.fillRect(x - 8, y - 24, 16, 24);
-      g.fillStyle = "#222"; g.fillRect(x - 14, y - 15, 10, 6);
+    const S = this.spr, fl = e.flash > 0;
+    if (e.type === "runner") S.draw(`s_run${Math.floor(e.anim / 5) % 4}`, 20, 41, e.x, e.y, e.dir < 0, fl);
+    else if (e.type === "turret") S.draw(`t${e.aimStep}`, 20, 38, e.x, e.y, false, fl);
+    else if (e.type === "pillbox") S.draw(Math.floor(w.tick / 20) % 2 ? "pb1" : "pb0", 10, 26, e.x, e.y, false, fl);
+    else if (e.type === "cannon") {
+      const dy = w.player.y - 14 - (e.y - 12);
+      S.draw(dy < -24 ? "cn0" : dy > 24 ? "cn2" : "cn1", 38, 22, e.x, e.y - 12, false, fl);
     } else if (e.type === "core") {
-      const exposed = w.cannonsAlive === 0;
-      g.fillStyle = flash ? "#fff" : exposed ? C.core : "#603040";
-      g.fillRect(x - 10, y - 36, 20, 36);
-      g.fillStyle = exposed ? (w.tick % 20 < 10 ? "#ffd0d8" : "#ff90a0") : "#402030"; g.fillRect(x - 5, y - 24, 10, 12);
+      const open = w.cannonsAlive === 0;
+      S.draw(open ? (Math.floor(w.tick / 10) % 2 ? "core2" : "core1") : "core0", 18, 24, e.x, e.y - 18, false, fl);
     }
   }
 
   private player(w: World): void {
-    const g = this.ctx, p = w.player;
-    if (!p.alive) {
-      g.fillStyle = C.player; g.fillRect(Math.round(p.x - 5), Math.round(p.y - 20), 10, 20);
-      return;
-    }
+    const g = this.ctx, p = w.player, S = this.spr;
+    if (!p.alive) { S.draw("p_dead", 28, 30, p.x, p.y - 10, p.facing > 0); return; }
     if (p.invuln > 0 && Math.floor(w.tick / 3) % 2 === 0) return; // blink
-    const x = Math.round(p.x), y = Math.round(p.y), f = p.facing;
-    if (p.pose === "prone") {
-      g.fillStyle = C.player; g.fillRect(x - 12, y - 8, 24, 6);
-      g.fillStyle = C.skin; g.fillRect(x + (f > 0 ? 6 : -12), y - 10, 6, 5);
-      g.fillStyle = C.band; g.fillRect(x + (f > 0 ? 6 : -12), y - 10, 6, 1);
-      g.fillStyle = C.gun; g.fillRect(x + (f > 0 ? 8 : -18), y - 6, 10, 2);
-      return;
-    }
-    const air = p.pose === "jump";
-    const bodyH = air ? 12 : 14;
-    g.fillStyle = C.player; g.fillRect(x - 5, y - (air ? 20 : 28) + 7, 10, bodyH); // torso
-    g.fillStyle = C.skin; g.fillRect(x - 3, y - (air ? 20 : 28), 6, 7);
-    g.fillStyle = C.band; g.fillRect(x - 3, y - (air ? 20 : 28), 6, 2);
-    g.fillStyle = "#1c4f8a";
-    if (air) { g.fillRect(x - 5, y - 8, 10, 4); }
+    const flip = p.facing < 0;
+    if (p.pose === "prone") S.draw("p_prone", 20, 41, p.x, p.y, flip);
+    else if (p.pose === "jump") S.draw(`p_jump${Math.floor(p.anim / 4) % 4}`, 20, 41, p.x, p.y, flip);
     else {
-      const step = p.pose === "run" ? Math.floor(p.anim / 5) % 2 : 0;
-      g.fillRect(x - 5 + step * 3, y - 14, 4, 14); g.fillRect(x + 1 - step * 3, y - 14, 4, 14);
+      const up = p.ay < -0.1, down = p.ay > 0.1, diag = Math.abs(p.ax) > 0.1;
+      const aim = up ? (diag ? "uf" : "u") : down ? (diag ? "df" : "d") : "f";
+      const name = p.pose === "run" ? `p_run${Math.floor(p.anim / 5) % 4}_${aim}` : `p_stand_${aim}`;
+      S.draw(name, 20, 41, p.x, p.y, flip);
     }
-    // gun along the aim vector
-    const mh = p.pose === "stand" || p.pose === "run" ? 20 : 16;
-    g.strokeStyle = C.gun; g.lineWidth = 2;
-    g.beginPath(); g.moveTo(x, y - mh); g.lineTo(x + p.ax * 10, y - mh + p.ay * 10); g.stroke();
+    const fired = p.cooldown >= (p.weapon === "spread" ? 8 : 6);
+    if (fired) {
+      const m = muzzle(p);
+      g.fillStyle = "#ffee82"; g.fillRect(Math.round(m.x) - 3, Math.round(m.y) - 3, 6, 6);
+      g.fillStyle = "#fff"; g.fillRect(Math.round(m.x) - 1, Math.round(m.y) - 1, 2, 2);
+    }
   }
 
   private debugWorld(w: World): void {

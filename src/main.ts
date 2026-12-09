@@ -2,6 +2,7 @@ import stage from "./level/stage1.json";
 import { Audio } from "./audio";
 import { InputSampler } from "./input";
 import { Renderer } from "./render";
+import { loadAssets } from "./assets";
 import { H, Level, W } from "./sim/types";
 import { World } from "./sim/world";
 
@@ -22,7 +23,7 @@ window.addEventListener("resize", fit); fit();
 
 const audio = new Audio();
 const input = new InputSampler(window);
-const renderer = new Renderer(ctx);
+let renderer!: Renderer;
 
 type Mode = "title" | "playing" | "paused" | "over";
 let mode: Mode = "title";
@@ -87,7 +88,7 @@ function frame(now: number): void {
   renderer.soundIcons(audio.musicOn, audio.soundOn);
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+loadAssets().then((a) => { renderer = new Renderer(ctx, a); requestAnimationFrame(frame); });
 
 // handles for tests and debugging
 (window as unknown as Record<string, unknown>).__game = { get world() { return world; }, get mode() { return mode; }, audio };

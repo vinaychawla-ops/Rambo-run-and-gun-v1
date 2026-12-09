@@ -9,7 +9,7 @@ import {
 
 export type Phase = "playing" | "dying" | "gameover" | "clear";
 export interface Item extends Body { kind: "S" }
-export interface Fx { x: number; y: number; t: number; big: boolean }
+export interface Fx { x: number; y: number; t: number; t0: number; big: boolean }
 export interface WorldOptions { god?: boolean; weapon?: "rifle" | "spread" }
 
 export class World {
@@ -189,7 +189,7 @@ export class World {
 
   private killEnemy(e: Enemy): void {
     this.events.push("kill");
-    this.fx.push({ x: e.x, y: e.y - e.h / 2, t: 18, big: e.type !== "runner" });
+    this.fx.push({ x: e.x, y: e.y - e.h / 2, t: 18, t0: 18, big: e.type !== "runner" });
     if (e.type === "core") {
       this.addScore(T.CORE.score);
       this.bossDying = T.BOSS_DEATH_TICKS;
@@ -214,7 +214,7 @@ export class World {
     if (this.bossDying % 10 === 0) {
       const b = this.level.boss;
       this.events.push("bossboom");
-      this.fx.push({ x: b.x - 10 + ((this.tick * 7) % 40), y: 100 + ((this.tick * 13) % 80), t: 20, big: true });
+      this.fx.push({ x: b.x - 10 + ((this.tick * 7) % 40), y: 100 + ((this.tick * 13) % 80), t: 20, t0: 20, big: true });
     }
     if (this.bossDying === 0) { this.phase = "clear"; this.events.push("clear"); }
   }
