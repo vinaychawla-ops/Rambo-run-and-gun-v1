@@ -1,0 +1,22 @@
+{
+  "name": "rambo-run-and-gun-v1",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Original side-scrolling run-and-gun browser game (v1: one stage). TypeScript + Vite + Canvas 2D.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "gen:stage": "node scripts/gen-stage.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
