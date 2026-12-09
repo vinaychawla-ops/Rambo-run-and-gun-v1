@@ -3,6 +3,8 @@ import { World } from "./sim/world";
 import { Enemy } from "./sim/enemies";
 import { drawCentered, drawText } from "./font";
 import { boxOf } from "./sim/collision";
+import { Assets, Sprites } from "./assets";
+import { muzzle } from "./sim/player";
 
 const C = {
   sky0: "#1b1f4b", sky1: "#5b3a7a", sky2: "#c4627a", far: "#2c2a52", mid: "#3b3a68",
@@ -14,139 +16,112 @@ const C = {
 };
 
 export class Renderer {
-  constructor(private ctx: CanvasRenderingContext2D) { ctx.imageSmoothingEnabled = false; }
+  private spr: Sprites;
+  private shakeT = 0; private shakeAmp = 0; private flashA = 0;
+  /** Screen shake (px amplitude, frames) and white flash (0-1). Render-only; never touches the sim. */
+  kick(amp: number, frames: number, flash: number): void {
+    if (amp >= this.shakeAmp || this.shakeT <= 0) { this.shakeAmp = amp; this.shakeT = frames; }
+    this.flashA = Math.max(this.flashA, flash);
+  }
+  constructor(private ctx: CanvasRenderingContext2D, readonly assets: Assets) { ctx.imageSmoothingEnabled = false; this.spr = new Sprites(ctx, assets); }
 
   private bg(w: World): void {
-    const g = this.ctx;
-    const grad = g.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, C.sky0); grad.addColorStop(0.55, C.sky1); grad.addColorStop(1, C.sky2);
-    g.fillStyle = grad; g.fillRect(0, 0, W, H);
-    // two parallax mountain bands (original shapes)
-    for (const [par, col, base, amp] of [[0.2, C.far, 150, 40], [0.5, C.mid, 170, 26]] as const) {
-      g.fillStyle = col;
-      const off = Math.floor(w.cameraX * par);
-      for (let x = 0; x < W; x += 2) {
-        const wx = x + off;
-        const hgt = amp * (0.5 + 0.25 * Math.sin(wx / 37) + 0.25 * Math.sin(wx / 83 + 1));
-        g.fillRect(x, Math.floor(base - hgt), 2, H);
-      }
-    }
+    const g = this.ctx, A = this.assets, cam = w.cameraX;
+    g.drawImage(A.sky, 0, 0, W, H);
+    const layer = (im: HTMLImageElement, par: number): void => {
+      const off = Math.floor(cam * par) % 512;
+      g.drawImage(im, -off, 0); g.drawImage(im, 512 - off, 0);
+    };
+    layer(A.ridge1, 0.12); layer(A.ridge2, 0.25); layer(A.canopy1, 0.4); layer(A.canopy2, 0.55); layer(A.trees, 0.75);
+  }
+
+  private water(w: World, cam: number): void {
+    const g = this.ctx, A = this.assets, wy = 206;
+    const off = Math.floor(w.tick / 6) % 64;
+    for (let x = -off + Math.floor(cam / 64) * 64; x < cam + W; x += 64) g.drawImage(A.water, x, wy);
   }
 
   draw(w: World, debug: boolean, fps = 0): void {
     const g = this.ctx, cam = Math.floor(w.cameraX);
+    let sx = 0, sy = 0;
+    if (this.shakeT > 0) { const k = this.shakeAmp * (this.shakeT / 18 > 1 ? 1 : this.shakeT / 18); sx = Math.round((Math.random() * 2 - 1) * k); sy = Math.round((Math.random() * 2 - 1) * k); this.shakeT--; }
+    g.save(); g.translate(sx, sy);
     this.bg(w);
     g.save(); g.translate(-cam, 0);
     this.tiles(w, cam);
     this.bossWall(w);
     for (const e of w.enemies) this.enemy(e, w);
-    for (const it of w.items) { g.fillStyle = C.spread; g.fillRect(Math.round(it.x - 5), Math.round(it.y - 10), 10, 10); drawText(g, "S", Math.round(it.x - 1), Math.round(it.y - 8), "#000"); }
+    for (const it of w.items) this.spr.draw("pod0", 12, 9, it.x, it.y - 5);
     this.player(w);
-    for (const b of w.bullets) { g.fillStyle = w.player.weapon === "spread" ? C.spread : C.bullet; g.fillRect(Math.round(b.x - 2), Math.round(b.y - 2), 4, 4); }
-    for (const b of w.ebullets) { g.fillStyle = C.ebullet; g.fillRect(Math.round(b.x - 2), Math.round(b.y - 2), 4, 4); }
+    for (const b of w.bullets) this.spr.draw(w.player.weapon === "spread" ? "b_s" : "b_p", 4, 4, b.x, b.y);
+    for (const b of w.ebullets) this.spr.draw("b_e", 4, 4, b.x, b.y);
     for (const f of w.fx) {
-      const r = (f.big ? 14 : 8) * (1 - f.t / 22);
-      g.fillStyle = f.t % 4 < 2 ? "#fff3a0" : "#ff8030";
-      g.fillRect(Math.round(f.x - r), Math.round(f.y - r), Math.round(r * 2), Math.round(r * 2));
+      const k = Math.min(4, Math.floor((1 - f.t / f.t0) * 5));
+      this.spr.draw(`ex${k}`, 15, 15, f.x, f.y, false, false, f.big ? 1.6 : 1);
     }
     if (debug) this.debugWorld(w);
     g.restore();
+    g.restore();
+    if (this.flashA > 0.02) { g.fillStyle = `rgba(255,255,255,${this.flashA.toFixed(2)})`; g.fillRect(0, 0, W, H); this.flashA *= 0.8; }
     this.hud(w, debug, fps);
   }
 
   private tiles(w: World, cam: number): void {
-    const g = this.ctx, lv = w.level;
+    const g = this.ctx, lv = w.level, S = this.spr;
+    this.water(w, cam);
     const c0 = Math.max(0, Math.floor(cam / TILE)), c1 = Math.min(lv.grid[0].length - 1, c0 + W / TILE + 1);
     for (let r = 0; r < lv.grid.length; r++) for (let c = c0; c <= c1; c++) {
       if (lv.grid[r][c] !== "#") continue;
       if (c >= 214 && r < 12) continue; // boss wall is drawn separately
       const above = lv.grid[r - 1]?.[c] === "#";
-      g.fillStyle = above ? C.ground : C.groundTop;
-      g.fillRect(c * TILE, r * TILE, TILE, TILE);
-      g.fillStyle = C.groundDark;
-      g.fillRect(c * TILE, r * TILE + TILE - 1, TILE, 1);
-      if (above) g.fillRect(c * TILE + ((r % 2) * 8), r * TILE, 1, TILE);
-      else { g.fillStyle = "#2b7a35"; g.fillRect(c * TILE, r * TILE + 3, TILE, 1); }
+      const h = (c * 7 + r * 13 + ((c * r) % 5)) & 3;
+      S.draw(above ? `tf${h}` : `tt${h % 3}`, 0, 0, c * TILE, r * TILE);
     }
     for (const b of lv.bridges) {
       if (b.x1 < cam || b.x0 > cam + W) continue;
-      g.fillStyle = C.bridge; g.fillRect(b.x0, b.y, b.x1 - b.x0, 4);
-      g.fillStyle = C.bridgeDark;
-      for (let x = b.x0; x < b.x1; x += 8) g.fillRect(x, b.y, 1, 4);
-      g.fillRect(b.x0, b.y + 4, b.x1 - b.x0, 1);
-      for (let x = b.x0 + 4; x < b.x1; x += 40) g.fillRect(x, b.y + 5, 2, 6);
+      for (let x = b.x0; x < b.x1; x += 32) S.draw("br", 0, 0, x, b.y);
     }
+    g.fillStyle = "#000";
   }
 
   private bossWall(w: World): void {
-    const g = this.ctx, b = w.level.boss;
-    g.fillStyle = C.boss; g.fillRect(b.wallX0, 80, b.wallX1 - b.wallX0 + 96, 112);
-    g.fillStyle = C.bossDark;
-    for (let y = 84; y < 190; y += 12) g.fillRect(b.wallX0, y, b.wallX1 - b.wallX0 + 96, 2);
-    g.fillRect(b.wallX0, 80, 4, 112);
+    const b = w.level.boss;
+    this.spr.draw("boss_wall", 0, 0, b.wallX0, 40);
   }
 
   private enemy(e: Enemy, w: World): void {
-    const g = this.ctx, x = Math.round(e.x), y = Math.round(e.y);
-    const flash = e.flash > 0;
-    if (e.type === "runner") {
-      g.fillStyle = flash ? "#fff" : C.runner; g.fillRect(x - 5, y - 24, 10, 16);
-      g.fillStyle = C.skin; g.fillRect(x - 3, y - 24, 6, 5);
-      g.fillStyle = C.runnerDark;
-      const step = Math.floor(e.anim / 6) % 2;
-      g.fillRect(x - 5 + step * 3, y - 8, 4, 8); g.fillRect(x + 1 - step * 3, y - 8, 4, 8);
-    } else if (e.type === "turret") {
-      g.fillStyle = flash ? "#fff" : C.turret; g.fillRect(x - 8, y - 14, 16, 14);
-      g.fillStyle = C.turretDark; g.fillRect(x - 8, y - 4, 16, 4);
-      const a = (e.aimStep * Math.PI * 2) / 12;
-      g.strokeStyle = flash ? "#fff" : "#222"; g.lineWidth = 3;
-      g.beginPath(); g.moveTo(x, y - 16); g.lineTo(x + Math.cos(a) * 10, y - 16 + Math.sin(a) * 10); g.stroke();
-      g.fillStyle = flash ? "#fff" : C.turret; g.fillRect(x - 5, y - 24, 10, 10);
-    } else if (e.type === "pillbox") {
-      g.fillStyle = flash ? "#fff" : C.pill; g.fillRect(x - 8, y - 16, 16, 16);
-      g.fillStyle = "#678"; g.fillRect(x - 8, y - 16, 16, 3); g.fillRect(x - 4, y - 10, 8, 3);
-      g.fillStyle = C.spread; g.fillRect(x - 3, y - 24, 6, 6);
-    } else if (e.type === "cannon") {
-      g.fillStyle = flash ? "#fff" : C.cannon; g.fillRect(x - 8, y - 24, 16, 24);
-      g.fillStyle = "#222"; g.fillRect(x - 14, y - 15, 10, 6);
+    const S = this.spr, fl = e.flash > 0;
+    if (e.type === "runner") S.draw(`s_run${Math.floor(e.anim / 5) % 4}`, 20, 41, e.x, e.y, e.dir < 0, fl);
+    else if (e.type === "turret") S.draw(`t${e.aimStep}`, 20, 38, e.x, e.y, false, fl);
+    else if (e.type === "pillbox") S.draw(Math.floor(w.tick / 20) % 2 ? "pb1" : "pb0", 10, 26, e.x, e.y, false, fl);
+    else if (e.type === "cannon") {
+      const dy = w.player.y - 14 - (e.y - 12);
+      S.draw(dy < -24 ? "cn0" : dy > 24 ? "cn2" : "cn1", 38, 22, e.x, e.y - 12, false, fl);
     } else if (e.type === "core") {
-      const exposed = w.cannonsAlive === 0;
-      g.fillStyle = flash ? "#fff" : exposed ? C.core : "#603040";
-      g.fillRect(x - 10, y - 36, 20, 36);
-      g.fillStyle = exposed ? (w.tick % 20 < 10 ? "#ffd0d8" : "#ff90a0") : "#402030"; g.fillRect(x - 5, y - 24, 10, 12);
+      const open = w.cannonsAlive === 0;
+      S.draw(open ? (Math.floor(w.tick / 10) % 2 ? "core2" : "core1") : "core0", 18, 24, e.x, e.y - 18, false, fl);
     }
   }
 
   private player(w: World): void {
-    const g = this.ctx, p = w.player;
-    if (!p.alive) {
-      g.fillStyle = C.player; g.fillRect(Math.round(p.x - 5), Math.round(p.y - 20), 10, 20);
-      return;
-    }
+    const g = this.ctx, p = w.player, S = this.spr;
+    if (!p.alive) { S.draw("p_dead", 28, 30, p.x, p.y - 10, p.facing > 0); return; }
     if (p.invuln > 0 && Math.floor(w.tick / 3) % 2 === 0) return; // blink
-    const x = Math.round(p.x), y = Math.round(p.y), f = p.facing;
-    if (p.pose === "prone") {
-      g.fillStyle = C.player; g.fillRect(x - 12, y - 8, 24, 6);
-      g.fillStyle = C.skin; g.fillRect(x + (f > 0 ? 6 : -12), y - 10, 6, 5);
-      g.fillStyle = C.band; g.fillRect(x + (f > 0 ? 6 : -12), y - 10, 6, 1);
-      g.fillStyle = C.gun; g.fillRect(x + (f > 0 ? 8 : -18), y - 6, 10, 2);
-      return;
-    }
-    const air = p.pose === "jump";
-    const bodyH = air ? 12 : 14;
-    g.fillStyle = C.player; g.fillRect(x - 5, y - (air ? 20 : 28) + 7, 10, bodyH); // torso
-    g.fillStyle = C.skin; g.fillRect(x - 3, y - (air ? 20 : 28), 6, 7);
-    g.fillStyle = C.band; g.fillRect(x - 3, y - (air ? 20 : 28), 6, 2);
-    g.fillStyle = "#1c4f8a";
-    if (air) { g.fillRect(x - 5, y - 8, 10, 4); }
+    const flip = p.facing < 0;
+    if (p.pose === "prone") S.draw("p_prone", 20, 41, p.x, p.y, flip);
+    else if (p.pose === "jump") S.draw(`p_jump${Math.floor(p.anim / 4) % 4}`, 20, 41, p.x, p.y, flip);
     else {
-      const step = p.pose === "run" ? Math.floor(p.anim / 5) % 2 : 0;
-      g.fillRect(x - 5 + step * 3, y - 14, 4, 14); g.fillRect(x + 1 - step * 3, y - 14, 4, 14);
+      const up = p.ay < -0.1, down = p.ay > 0.1, diag = Math.abs(p.ax) > 0.1;
+      const aim = up ? (diag ? "uf" : "u") : down ? (diag ? "df" : "d") : "f";
+      const name = p.pose === "run" ? `p_run${Math.floor(p.anim / 5) % 4}_${aim}` : `p_stand_${aim}`;
+      S.draw(name, 20, 41, p.x, p.y, flip);
     }
-    // gun along the aim vector
-    const mh = p.pose === "stand" || p.pose === "run" ? 20 : 16;
-    g.strokeStyle = C.gun; g.lineWidth = 2;
-    g.beginPath(); g.moveTo(x, y - mh); g.lineTo(x + p.ax * 10, y - mh + p.ay * 10); g.stroke();
+    const fired = p.cooldown >= (p.weapon === "spread" ? 8 : 6);
+    if (fired) {
+      const m = muzzle(p);
+      g.fillStyle = "#ffee82"; g.fillRect(Math.round(m.x) - 3, Math.round(m.y) - 3, 6, 6);
+      g.fillStyle = "#fff"; g.fillRect(Math.round(m.x) - 1, Math.round(m.y) - 1, 2, 2);
+    }
   }
 
   private debugWorld(w: World): void {
@@ -170,9 +145,7 @@ export class Renderer {
   private hud(w: World, debug: boolean, fps: number): void {
     const g = this.ctx;
     drawText(g, "1P", 8, 6, "#fff", 1);
-    for (let i = 0; i < Math.max(0, w.lives - (w.phase === "dying" ? 0 : 1)) && i < 8; i++) {
-      g.fillStyle = C.player; g.fillRect(22 + i * 8, 5, 5, 7); g.fillStyle = C.band; g.fillRect(22 + i * 8, 5, 5, 1);
-    }
+    for (let i = 0; i < Math.max(0, w.lives - (w.phase === "dying" ? 0 : 1)) && i < 8; i++) this.spr.draw("medal", 0, 0, 22 + i * 10, 3);
     drawText(g, String(w.score).padStart(6, "0"), 100, 6, "#fff", 1);
     drawText(g, w.player.weapon === "spread" ? "S" : "R", 150, 6, w.player.weapon === "spread" ? C.spread : "#ccc", 1);
     if (w.bossLocked && w.bossDying === 0 && w.core) {
@@ -189,11 +162,14 @@ export class Renderer {
 
   title(audioOn: boolean, tick: number): void {
     const g = this.ctx;
-    const grad = g.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, C.sky0); grad.addColorStop(0.6, C.sky1); grad.addColorStop(1, C.sky2);
-    g.fillStyle = grad; g.fillRect(0, 0, W, H);
-    g.fillStyle = C.far; for (let x = 0; x < W; x += 2) g.fillRect(x, 150 - Math.round(30 * (0.5 + 0.5 * Math.sin(x / 31))), 2, H);
-    g.fillStyle = C.groundTop; g.fillRect(0, 200, W, 40);
+    const A = this.assets, cam = tick * 0.6;
+    g.drawImage(A.sky, 0, 0, W, H);
+    for (const [im, par] of [[A.ridge1, 0.12], [A.ridge2, 0.25], [A.canopy1, 0.4], [A.canopy2, 0.55], [A.trees, 0.75]] as const) {
+      const off = Math.floor(cam * par) % 512; g.drawImage(im, -off, 0); g.drawImage(im, 512 - off, 0);
+    }
+    for (let x = 0; x < W; x += TILE) { this.spr.draw("tt0", 0, 0, x, 192); this.spr.draw("tf0", 0, 0, x, 208); this.spr.draw("tf1", 0, 0, x, 224); }
+    this.spr.draw(`p_run${Math.floor(tick / 6) % 4}_f`, 20, 41, 40, 192);
+    g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(0, 40, W, 120);
     drawCentered(g, "RAMBO", 52, "#ff5040", 6);
     drawCentered(g, "RUN AND GUN", 90, "#ffee55", 3);
     drawCentered(g, "V1 - STAGE 1", 116, "#fff", 1);

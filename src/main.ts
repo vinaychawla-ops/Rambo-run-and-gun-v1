@@ -2,6 +2,7 @@ import stage from "./level/stage1.json";
 import { Audio } from "./audio";
 import { InputSampler } from "./input";
 import { Renderer } from "./render";
+import { loadAssets } from "./assets";
 import { H, Level, W } from "./sim/types";
 import { World } from "./sim/world";
 
@@ -22,7 +23,7 @@ window.addEventListener("resize", fit); fit();
 
 const audio = new Audio();
 const input = new InputSampler(window);
-const renderer = new Renderer(ctx);
+let renderer!: Renderer;
 
 type Mode = "title" | "playing" | "paused" | "over";
 let mode: Mode = "title";
@@ -61,8 +62,9 @@ function onEvents(evs: string[]): void {
     audio.sfx(ev as never);
     switch (ev) {
       case "bossStart": audio.stopMusic(); break;
+      case "bossboom": renderer.kick(6, 40, 0.6); break;
       case "bossMusic": audio.play("boss"); break;
-      case "pdeath": audio.play("death"); break;
+      case "pdeath": renderer.kick(4, 16, 0.4); audio.play("death"); break;
       case "respawn": audio.play(world.bossLocked ? "boss" : "stage"); break;
       case "clear": audio.play("clear"); mode = "over"; break;
       case "gameover": audio.play("gameover"); mode = "over"; break;
@@ -76,7 +78,11 @@ function frame(now: number): void {
   fps = fps * 0.95 + (1 / Math.max(dt, 0.001)) * 0.05;
   if (mode === "playing") {
     acc += dt;
-    while (acc >= STEP) { onEvents(world.step(input.snapshot())); acc -= STEP; }
+    while (acc >= STEP) {
+      const bigBefore = world.fx.filter((f) => f.big).length;
+      onEvents(world.step(input.snapshot())); acc -= STEP;
+      if (world.fx.filter((f) => f.big).length > bigBefore) renderer.kick(3, 12, 0.25);
+    }
   } else { acc = 0; input.snapshot(); }
   if (mode === "title") { titleTick++; renderer.title(audio.soundOn, titleTick); }
   else {
@@ -87,7 +93,7 @@ function frame(now: number): void {
   renderer.soundIcons(audio.musicOn, audio.soundOn);
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+loadAssets().then((a) => { renderer = new Renderer(ctx, a); requestAnimationFrame(frame); });
 
 // handles for tests and debugging
 (window as unknown as Record<string, unknown>).__game = { get world() { return world; }, get mode() { return mode; }, audio };
