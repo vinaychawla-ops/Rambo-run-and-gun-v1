@@ -17,6 +17,12 @@ const C = {
 
 export class Renderer {
   private spr: Sprites;
+  private shakeT = 0; private shakeAmp = 0; private flashA = 0;
+  /** Screen shake (px amplitude, frames) and white flash (0-1). Render-only; never touches the sim. */
+  kick(amp: number, frames: number, flash: number): void {
+    if (amp >= this.shakeAmp || this.shakeT <= 0) { this.shakeAmp = amp; this.shakeT = frames; }
+    this.flashA = Math.max(this.flashA, flash);
+  }
   constructor(private ctx: CanvasRenderingContext2D, readonly assets: Assets) { ctx.imageSmoothingEnabled = false; this.spr = new Sprites(ctx, assets); }
 
   private bg(w: World): void {
@@ -37,6 +43,9 @@ export class Renderer {
 
   draw(w: World, debug: boolean, fps = 0): void {
     const g = this.ctx, cam = Math.floor(w.cameraX);
+    let sx = 0, sy = 0;
+    if (this.shakeT > 0) { const k = this.shakeAmp * (this.shakeT / 18 > 1 ? 1 : this.shakeT / 18); sx = Math.round((Math.random() * 2 - 1) * k); sy = Math.round((Math.random() * 2 - 1) * k); this.shakeT--; }
+    g.save(); g.translate(sx, sy);
     this.bg(w);
     g.save(); g.translate(-cam, 0);
     this.tiles(w, cam);
@@ -52,6 +61,8 @@ export class Renderer {
     }
     if (debug) this.debugWorld(w);
     g.restore();
+    g.restore();
+    if (this.flashA > 0.02) { g.fillStyle = `rgba(255,255,255,${this.flashA.toFixed(2)})`; g.fillRect(0, 0, W, H); this.flashA *= 0.8; }
     this.hud(w, debug, fps);
   }
 
@@ -134,9 +145,7 @@ export class Renderer {
   private hud(w: World, debug: boolean, fps: number): void {
     const g = this.ctx;
     drawText(g, "1P", 8, 6, "#fff", 1);
-    for (let i = 0; i < Math.max(0, w.lives - (w.phase === "dying" ? 0 : 1)) && i < 8; i++) {
-      g.fillStyle = C.player; g.fillRect(22 + i * 8, 5, 5, 7); g.fillStyle = C.band; g.fillRect(22 + i * 8, 5, 5, 1);
-    }
+    for (let i = 0; i < Math.max(0, w.lives - (w.phase === "dying" ? 0 : 1)) && i < 8; i++) this.spr.draw("medal", 0, 0, 22 + i * 10, 3);
     drawText(g, String(w.score).padStart(6, "0"), 100, 6, "#fff", 1);
     drawText(g, w.player.weapon === "spread" ? "S" : "R", 150, 6, w.player.weapon === "spread" ? C.spread : "#ccc", 1);
     if (w.bossLocked && w.bossDying === 0 && w.core) {
@@ -153,11 +162,14 @@ export class Renderer {
 
   title(audioOn: boolean, tick: number): void {
     const g = this.ctx;
-    const grad = g.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, C.sky0); grad.addColorStop(0.6, C.sky1); grad.addColorStop(1, C.sky2);
-    g.fillStyle = grad; g.fillRect(0, 0, W, H);
-    g.fillStyle = C.far; for (let x = 0; x < W; x += 2) g.fillRect(x, 150 - Math.round(30 * (0.5 + 0.5 * Math.sin(x / 31))), 2, H);
-    g.fillStyle = C.groundTop; g.fillRect(0, 200, W, 40);
+    const A = this.assets, cam = tick * 0.6;
+    g.drawImage(A.sky, 0, 0, W, H);
+    for (const [im, par] of [[A.ridge1, 0.12], [A.ridge2, 0.25], [A.canopy1, 0.4], [A.canopy2, 0.55], [A.trees, 0.75]] as const) {
+      const off = Math.floor(cam * par) % 512; g.drawImage(im, -off, 0); g.drawImage(im, 512 - off, 0);
+    }
+    for (let x = 0; x < W; x += TILE) { this.spr.draw("tt0", 0, 0, x, 192); this.spr.draw("tf0", 0, 0, x, 208); this.spr.draw("tf1", 0, 0, x, 224); }
+    this.spr.draw(`p_run${Math.floor(tick / 6) % 4}_f`, 20, 41, 40, 192);
+    g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(0, 40, W, 120);
     drawCentered(g, "RAMBO", 52, "#ff5040", 6);
     drawCentered(g, "RUN AND GUN", 90, "#ffee55", 3);
     drawCentered(g, "V1 - STAGE 1", 116, "#fff", 1);
