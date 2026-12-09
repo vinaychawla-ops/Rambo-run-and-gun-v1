@@ -20,20 +20,19 @@ export class Renderer {
   constructor(private ctx: CanvasRenderingContext2D, readonly assets: Assets) { ctx.imageSmoothingEnabled = false; this.spr = new Sprites(ctx, assets); }
 
   private bg(w: World): void {
-    const g = this.ctx;
-    const grad = g.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, C.sky0); grad.addColorStop(0.55, C.sky1); grad.addColorStop(1, C.sky2);
-    g.fillStyle = grad; g.fillRect(0, 0, W, H);
-    // two parallax mountain bands (original shapes)
-    for (const [par, col, base, amp] of [[0.2, C.far, 150, 40], [0.5, C.mid, 170, 26]] as const) {
-      g.fillStyle = col;
-      const off = Math.floor(w.cameraX * par);
-      for (let x = 0; x < W; x += 2) {
-        const wx = x + off;
-        const hgt = amp * (0.5 + 0.25 * Math.sin(wx / 37) + 0.25 * Math.sin(wx / 83 + 1));
-        g.fillRect(x, Math.floor(base - hgt), 2, H);
-      }
-    }
+    const g = this.ctx, A = this.assets, cam = w.cameraX;
+    g.drawImage(A.sky, 0, 0, W, H);
+    const layer = (im: HTMLImageElement, par: number): void => {
+      const off = Math.floor(cam * par) % 512;
+      g.drawImage(im, -off, 0); g.drawImage(im, 512 - off, 0);
+    };
+    layer(A.ridge1, 0.12); layer(A.ridge2, 0.25); layer(A.canopy1, 0.4); layer(A.canopy2, 0.55); layer(A.trees, 0.75);
+  }
+
+  private water(w: World, cam: number): void {
+    const g = this.ctx, A = this.assets, wy = 206;
+    const off = Math.floor(w.tick / 6) % 64;
+    for (let x = -off + Math.floor(cam / 64) * 64; x < cam + W; x += 64) g.drawImage(A.water, x, wy);
   }
 
   draw(w: World, debug: boolean, fps = 0): void {
@@ -57,35 +56,26 @@ export class Renderer {
   }
 
   private tiles(w: World, cam: number): void {
-    const g = this.ctx, lv = w.level;
+    const g = this.ctx, lv = w.level, S = this.spr;
+    this.water(w, cam);
     const c0 = Math.max(0, Math.floor(cam / TILE)), c1 = Math.min(lv.grid[0].length - 1, c0 + W / TILE + 1);
     for (let r = 0; r < lv.grid.length; r++) for (let c = c0; c <= c1; c++) {
       if (lv.grid[r][c] !== "#") continue;
       if (c >= 214 && r < 12) continue; // boss wall is drawn separately
       const above = lv.grid[r - 1]?.[c] === "#";
-      g.fillStyle = above ? C.ground : C.groundTop;
-      g.fillRect(c * TILE, r * TILE, TILE, TILE);
-      g.fillStyle = C.groundDark;
-      g.fillRect(c * TILE, r * TILE + TILE - 1, TILE, 1);
-      if (above) g.fillRect(c * TILE + ((r % 2) * 8), r * TILE, 1, TILE);
-      else { g.fillStyle = "#2b7a35"; g.fillRect(c * TILE, r * TILE + 3, TILE, 1); }
+      const h = (c * 7 + r * 13 + ((c * r) % 5)) & 3;
+      S.draw(above ? `tf${h}` : `tt${h % 3}`, 0, 0, c * TILE, r * TILE);
     }
     for (const b of lv.bridges) {
       if (b.x1 < cam || b.x0 > cam + W) continue;
-      g.fillStyle = C.bridge; g.fillRect(b.x0, b.y, b.x1 - b.x0, 4);
-      g.fillStyle = C.bridgeDark;
-      for (let x = b.x0; x < b.x1; x += 8) g.fillRect(x, b.y, 1, 4);
-      g.fillRect(b.x0, b.y + 4, b.x1 - b.x0, 1);
-      for (let x = b.x0 + 4; x < b.x1; x += 40) g.fillRect(x, b.y + 5, 2, 6);
+      for (let x = b.x0; x < b.x1; x += 32) S.draw("br", 0, 0, x, b.y);
     }
+    g.fillStyle = "#000";
   }
 
   private bossWall(w: World): void {
-    const g = this.ctx, b = w.level.boss;
-    g.fillStyle = C.boss; g.fillRect(b.wallX0, 80, b.wallX1 - b.wallX0 + 96, 112);
-    g.fillStyle = C.bossDark;
-    for (let y = 84; y < 190; y += 12) g.fillRect(b.wallX0, y, b.wallX1 - b.wallX0 + 96, 2);
-    g.fillRect(b.wallX0, 80, 4, 112);
+    const b = w.level.boss;
+    this.spr.draw("boss_wall", 0, 0, b.wallX0, 40);
   }
 
   private enemy(e: Enemy, w: World): void {
